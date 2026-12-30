@@ -1,7 +1,5 @@
 /* PMR VR Fix 1.2 by MJFox - unofficial VR fixes for Project Motor Racing (SPDX-License-Identifier: MIT)
  *
- * Modified: quad views, depth correction and colour correction were added for "PMR Quad Views" (v2*.h, *.hlsl).
- *
  * Installed as x64\openxr_loader.dll. All OpenXR calls are forwarded to the game's own loader, which
  * the installer keeps as openxr_loader_orig.dll. Game code is only changed in memory, never on disk.
  *
@@ -1115,16 +1113,18 @@ static uint8_t g_guid[16]; static volatile LONG g_haveGuid;
 
 /* Without a running VR session nothing is remapped, so DLSS and frame generation on the monitor are untouched. */
 static int vr_active(void) { LONG64 t = g_vrSeen; return t && now() - t < 3 * g_freq; }
-static uint32_t eye(void) { LONG e = g_eye; return !vr_active() || e < 0 ? 0 : e > 3 ? 3 : (uint32_t)e; }
+static uint32_t v2_id(uint32_t k); static void v2_idnote(uint32_t k); static volatile LONG v2aimE;
+static uint32_t eye(void) { LONG e = g_eye; return !vr_active() || e < 0 ? 0 : v2_active ? v2_id((uint32_t)e) : e > 3 ? 3 : (uint32_t)e; }
 static const void *vp(const void *h, VP *t, uint32_t e) {
     if (!h || e == 0) return h;
     memcpy(t->b, h, sizeof t->b); *(uint32_t *)(t->b + 0x20) += e; return t;
 }
 static VP g_lastVp; static uint8_t g_lastOpt[0x58]; static volatile LONG g_optSet; /* bit per eye */
 static volatile LONG v2outer = 11; /* Modell der beiden Umgebungsbilder: 11 = K, 6 = F */
+static void v2_optsize(uint8_t *c, uint32_t e);
 static const void *opt_preset(const void *o, uint8_t *c, uint32_t e) { /* options with the model from the settings */
     uint32_t p = (uint32_t)(v2_active && e < 2 ? v2outer : g_preset), i; if (!o || !p || !vr_active()) return o;
-    memcpy(c, o, 0x58); for (i = 0; i < 6; i++) memcpy(c + 0x3c + 4 * i, &p, 4); if (v2_active && p == 6) c[0x54] = 1; return c; /* F ohne Belichtungsangabe blitzte: DLSS misst sie hier selbst */
+    memcpy(c, o, 0x58); for (i = 0; i < 6; i++) memcpy(c + 0x3c + 4 * i, &p, 4); if (v2_active) v2_optsize(c, e); if (v2_active && p == 6) c[0x54] = 1; return c; /* F ohne Belichtungsangabe blitzte: DLSS misst sie hier selbst */
 }
 static int h_opt(const void *h, const void *o) {
     if (h && !g_haveGuid) { memcpy(g_guid, (const uint8_t *)h + 8, 16); g_haveGuid = 1; }
@@ -1165,10 +1165,12 @@ static int h_const(const void *c, const void *f, const void *h) {
 }
 /* Logs the size of the textures DLSS gets, whenever it changes.
  * sl::ResourceTag: 0x20 Resource*, 0x28 type, stride 0x40. sl::Resource: 0x28 native ID3D12Resource*. */
+static void v2_tagcheck(const uint8_t *g, uint32_t n, uint32_t e);
 static void tagsizes(const uint8_t *g, uint32_t n) {
     static uint32_t last[2][5][2]; static LONG lines;
     static const char *const nm[5] = { "depth", "motion vectors", NULL, "colour in", "colour out" };
     uint32_t i, e = eye();
+    if (g && e > 1 && e < 4 && v2_active) v2_tagcheck(g, n, e);
     if (!g || e > 1) return;
     for (i = 0; i < n && i < 8; i++, g += 0x40) {
         uint32_t ty = *(const uint32_t *)(g + 0x28); const uint8_t *res = *(const uint8_t *const *)(g + 0x20);
@@ -1181,7 +1183,7 @@ static void tagsizes(const uint8_t *g, uint32_t n) {
             if(ty==3) inputs58[e]=obj; else outputs58[e]=obj;
             tags58[e][ty-3]=g_fn;
         }
-        if (ty == 0 && !e && v2_active) v2_depth_tag(res, w, hh);
+        if (ty == 0 && (LONG)e == v2aimE && v2_active) v2_depth_tag(res, w, hh);
         if (ty == 3 && v2_active) v2_clean_tag(e, res, w, hh);
         if (ty == 3 && vr_active()) { g_inW = (LONG)w; g_inH = (LONG)hh; }
         if (w == last[e][ty][0] && hh == last[e][ty][1]) continue;
@@ -1226,7 +1228,7 @@ static int h_eval(uint32_t feat, const void *f, const void **in, uint32_t n, voi
     if (ts) { EnterCriticalSection(&g_fcs); ts_mark(cmd, (int)e * 2 + 1); LeaveCriticalSection(&g_fcs); }
     if (e < 32) InterlockedOr(&g_usedIds, 1L << e);
     static LONG c; if (c < 6 || (r && c < 40)) { c++; logf_("slEvaluateFeature(DLSS) viewport %u -> %d", e, r); }
-    if (vr_active()) InterlockedIncrement(&g_eye);
+    if (vr_active()) { LONG k = InterlockedIncrement(&g_eye) - 1; if (v2_active) v2_idnote((uint32_t)k); }
     return r;
 }
 static int h_free(uint32_t feat, const void *h) {

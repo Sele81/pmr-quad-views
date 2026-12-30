@@ -19,7 +19,7 @@ typedef uint8_t (*V2Fcreate)(void *, XrHandle, int64_t, uint32_t, uint32_t, uint
 
 static struct {
     int on, ok, dead, want, four, acq, bindF, fw, fh, edge, dz10, eye, fade; int64_t pdt; int alpha; void *shadowOf; uint8_t *base;
-    void *sc[2]; void *eye0; uint8_t *eyeW[2]; float eyeFov[2][4]; int mixed; uint32_t w, h; XrHandle sess; V2View view[2];
+    void *sc[2]; void *eye0; uint8_t *eyeW[2]; float eyeFov[2][4]; int mixed; uint32_t w, h, pw, ph; int out, dens; XrHandle sess; V2View view[2];
     /* Messplan */
     int phase, stereo; LONG64 t0, tEnter, last; int miss0, n[5]; float *s[5]; volatile LONG beep, frames4, drawn4;
 } V;
@@ -28,7 +28,7 @@ static void *v2o[32];
 static struct { XrHandle sc; int64_t fmt; uint32_t samples, w, h; } v2fmt[16]; static int v2nfmt;
 #define V2M(o, off, T) ((T)((*(void ***)(o))[(off) / 8]))
 
-static void v2_fade_images(int i);
+static void v2_fade_images(int i); static void v2_focuspx(uint32_t *w, uint32_t *h); static uint32_t v2_fsize(uint32_t c, int a);
 static uint32_t v2_count(void *o) { uint32_t c = ((V2Fu)v2o[0x58 / 8])(o); return o != v2sh && c == 3 && V.four ? 5 : c; }
 static int v2_mine(void *o, uint32_t i) { return o != v2sh && (i == 3 || i == 4); }
 static uint32_t v2_scene(void *o, uint32_t i) { return v2_mine(o, i) ? 1 : ((V2Fi)v2o[0x60 / 8])(o, i); }
@@ -49,15 +49,15 @@ static void v2_release(void) { int i; for (i = 0; i < 2; i++) if (V.sc[i]) V2M(V
 static void v2_free(void) {
     int i; V.four = 0; V.acq = 0;
     for (i = 0; i < 2; i++) if (V.sc[i]) { void *s = V.sc[i]; V.sc[i] = NULL; V2M(s, 0, void *(*)(void *, uint32_t))(s, 1); }
-    V.w = V.h = 0; V.eye0 = NULL; V.eyeW[0] = V.eyeW[1] = NULL; V.sess = 0; memset(v2sh, 0, sizeof v2sh);
+    V.w = V.h = V.pw = V.ph = 0; V.eye0 = NULL; V.eyeW[0] = V.eyeW[1] = NULL; V.sess = 0; memset(v2sh, 0, sizeof v2sh);
 }
 static uint64_t v2_dtor(void *o, void *fl) { if (o != v2sh) v2_free(); return ((V2F1)v2o[0])(o, fl); }
 
 /* Zwei Fokus-Bildspeicher mit der Klasse des Spiels, gleiches Format und gleiche Groesse wie die Augen. */
 static int v2_ensure(uint8_t *o) {
     void *e = *(void **)(o + 0xF0); XrHandle ses = *(XrHandle *)(*(uint8_t **)(o + 0x10) + 0x80); int i, k;
-    uint32_t w = V2M(e, 0x38, V2Fu)(e), h = V2M(e, 0x40, V2Fu)(e);
-    if (V.sc[0] && V.sc[1] && V.eye0 == e && V.sess == ses && V.w == w && V.h == h) return 1;
+    uint32_t w = V2M(e, 0x38, V2Fu)(e), h = V2M(e, 0x40, V2Fu)(e), pw = w, ph = h; v2_focuspx(&w, &h);
+    if (V.sc[0] && V.sc[1] && V.eye0 == e && V.sess == ses && V.w == w && V.h == h && V.pw == pw && V.ph == ph) return 1;
     v2_free();
     XrHandle hd = V2M(e, 0x28, XrHandle (*)(void *))(e);
     for (k = 0; k < v2nfmt; k++) if (v2fmt[k].sc == hd) break;
@@ -69,8 +69,8 @@ static int v2_ensure(uint8_t *o) {
             V2M(s, 0, void *(*)(void *, uint32_t))(s, 1); v2_free(); logf_("V2: focus image %d could not be created", i); return 0; }
         V.sc[i] = s; v2_fade_images(i);
     }
-    V.eye0 = e; V.sess = ses; V.w = w; V.h = h;
-    logf_("V2: focus images 2 x %ux%u, format %lld", w, h, (long long)v2fmt[k].fmt);
+    V.eye0 = e; V.sess = ses; V.w = w; V.h = h; V.pw = pw; V.ph = ph;
+    logf_("V2: focus images 2 x %ux%u, outside 2 x %ux%u, format %lld", w, h, pw, ph, (long long)v2fmt[k].fmt);
     return 1;
 }
 
@@ -79,6 +79,7 @@ static void v2_rot(const float *q, const float *v, float *o) { /* v mit q drehen
     o[0] = v[0] + q[3] * x + q[1] * z - q[2] * y; o[1] = v[1] + q[3] * y + q[2] * x - q[0] * z; o[2] = v[2] + q[3] * z + q[0] * y - q[1] * x;
 }
 /* Fokusausschnitt: gleiche Richtung in der Welt fuer beide Augen (parallel, also passend fuer die Ferne), Groesse in Prozent des Tangensbereichs. */
+/* Auge, in dessen Bild die Entfernung gelesen wird: das auf der Seite des Blicks, sonst fehlt sie beim Blick weit nach rechts */
 static float v2dpt, v2aim[2] = { -1, -1 }, v2aimL = 1, v2pA, v2pB = .04f; /* 1 / Entfernung des Blickpunkts, Leseort im linken Bild (0..1), Laenge des Strahls je Meter nach vorn, Projektion */
 static void v2_focus(const V2View *in, V2View *out, const float *f, const int *pc, const uint32_t *px) { /* f: Richtung im Kopf, pc: Breite und Hoehe in Prozent, px: Bildpunkte */
     float s = 0, q[4], wd[3], d[3], n = 0; int e, i;
@@ -86,8 +87,9 @@ static void v2_focus(const V2View *in, V2View *out, const float *f, const int *p
     for (i = 0; i < 4; i++) { q[i] = in[0].q[i] + (s < 0 ? -1 : 1) * in[1].q[i]; n += q[i] * q[i]; }
     n = n > 0 ? 1 / sqrtf(n) : 0; for (i = 0; i < 4; i++) q[i] *= n;
     v2_rot(q, f, wd); { float l = sqrtf(wd[0] * wd[0] + wd[1] * wd[1] + wd[2] * wd[2]); if (l > 0) for (i = 0; i < 3; i++) wd[i] /= l; }
+    if (f[0] > .05f) v2aimE = 1; else if (f[0] < -.05f) v2aimE = 0;
     for (e = 0; e < 2; e++) {
-        float c[4] = { -in[e].q[0], -in[e].q[1], -in[e].q[2], in[e].q[3] }; if (!e) { v2_rot(c, wd, d); v2aim[0] = -1; if (d[2] < -.1f) { float l = tanf(in[0].fov[0]), r = tanf(in[0].fov[1]), u = tanf(in[0].fov[2]), w = tanf(in[0].fov[3]), x = (d[0] / -d[2] - l) / (r - l), y = (u - d[1] / -d[2]) / (u - w); if (x >= 0 && x < 1 && y >= 0 && y < 1) { v2aim[0] = x; v2aim[1] = y; v2aimL = 1 / -d[2]; } } }
+        float c[4] = { -in[e].q[0], -in[e].q[1], -in[e].q[2], in[e].q[3] }; if (e == v2aimE) { v2_rot(c, wd, d); v2aim[0] = -1; if (d[2] < -.1f) { float l = tanf(in[e].fov[0]), r = tanf(in[e].fov[1]), u = tanf(in[e].fov[2]), w = tanf(in[e].fov[3]), x = (d[0] / -d[2] - l) / (r - l), y = (u - d[1] / -d[2]) / (u - w); if (x >= 0 && x < 1 && y >= 0 && y < 1) { v2aim[0] = x; v2aim[1] = y; v2aimL = 1 / -d[2]; } } }
         float to[3]; for (i = 0; i < 3; i++) to[i] = wd[i] - (in[e].p[i] - (in[0].p[i] + in[1].p[i]) / 2) * v2dpt; v2_rot(c, to, d); out[e] = in[e]; /* v2dpt 0: gleiche Richtung, sonst Richtung zum Blickpunkt */
         float m[2] = { 0, 0 }; if (d[2] < -.1f) { m[0] = d[0] / -d[2]; m[1] = d[1] / -d[2]; }
         for (i = 0; i < 2; i++) { /* i = 0: links, rechts; i = 1: unten, oben */
@@ -141,6 +143,8 @@ static void v2_mark(int k) {
 #include "v2h.h"
 #include "v2i.h"
 #include "v2k.h"
+#include "v2m.h"
+#include "v2n.h"
 /* ---------- Bildanfang ---------- */
 static void v2_depth_step(void);
 static uint64_t v2_begin(void *obj, void *rd) {
@@ -193,10 +197,10 @@ static const void *v2_layers(const void *info) {
 }
 
 /* ---------- Messplan: laeuft von selbst, sobald man auf der Strecke ist ---------- */
-static const struct { const char *name; int four, dlss, eye, outer, sec, cam, vrs, clean, scale, lut, pre, lod, far_, rnd, dl, dv, cull, small_; } v2p[] = { /* Lauf 22: 72,0 FPS ohne verpasste Bilder; fruehere Messplaene in Sicherung-Quellen */
-    { "driving", 1, DL_DLAA, 1, 6, 60, 1, 2, 1, 77, 1, 1, 1, 100, 0, 100, 100, 2, 0 } };
+static const struct { const char *name; int four, dlss, eye, outer, sec, cam, vrs, clean, scale, lut, pre, lod, far_, rnd, dl, dv, cull, small_, mir, s3, gfx; } v2p[] = { /* Testlauf (TestRun=1) der Reihe nach, sonst gilt nur die letzte Zeile */
+    { "driving", 1, DL_DLAA, 1, 6, 25, 1, 2, 1, 77, 1, 1, 1, 100, 1, 100, 100, 2, 0, 0, 0 } };
 #define V2_P ((int)(sizeof v2p / sizeof *v2p))
-static int v2lodOk;
+static int v2lodOk, v2test; static volatile LONG v2endBeep;
 static float v2_med(float *a, int n, double p) { if (!n) return 0; qsort(a, n, sizeof *a, cmpf); return a[(int)(n * p)]; }
 static LONG v2depN; static void v2_report(void) {
     int n = V.n[0]; if (n < 20) { logf_("V2 result %d: too few frames", V.phase); return; } double sum = 0; int i; for (i = 0; i < n; i++) sum += V.s[0][i];
@@ -207,15 +211,16 @@ static LONG v2depN; static void v2_report(void) {
     logf_("V2: outside shading rate %ld, drawing steps %ld, depth steps %ld, scene not known %ld", v2vrs, v2vrsN, v2preN, v2vrsSkip);
     { int i, n = 0; for (i = 0; i < 16; i++) n += v2lo[i].o && g_fn - v2lo[i].seen <= 2; logf_("V2: cloud shadow tables calculated %ld, saved %ld, moved %ld, objects %d", v2lutN, v2lutSkip, v2lutMove, n); }
     logf_("V2: model distance %ld %%, view distance %ld %%, used %ld times", v2dLod, v2dView, v2distN);
-    v2_cullreport();
+    logf_("V2: focus %ux%u, outside %ux%u, own size used: images %ld, scene %ld, targets %ld, DLSS %ld %ld", V.w, V.h, V.pw, V.ph, v2szN[0], v2szN[1], v2szN[5], v2szN[3], v2szN[4]);
+    v2_viewreport();    v2_cullreport();
     logf_("V2: distance measured in %ld pictures", InterlockedExchange(&v2depN, 0));
-    logf_("V2: round corners %s, drawing steps with rate image %ld", v2round ? "on" : "off", v2imgN);
+    logf_("V2: corner radius %ld %%, coarser edge %s, drawing steps with it %ld; gaze lost, focus held in %d pictures", v2round, v2rim && v2rimOn ? "on" : "off", v2imgN, v2held); v2held = 0;
     if (v2clean) v2_clean_report();
     if (v2profOn) v2_prof_report();
 }
 static void v2_enter(int p, LONG64 t) {
-    V.phase = p; V.tEnter = t; memset(V.n, 0, sizeof V.n); V.miss0 = g_missAll; V.frames4 = V.drawn4 = 0; V.want = v2p[p].four; V.eye = v2s.eye; v2sNew = 0; if (g_preset != v2s.in) { g_preset = v2s.in; InterlockedOr(&g_preNew, 0x1C); } InterlockedExchange(&v2camFix, v2p[p].cam); InterlockedExchange(&v2vrs, v2p[p].vrs); g_uqScale = v2p[p].scale; InterlockedExchange(&v2lut, v2p[p].lut); InterlockedExchange(&v2lutN, 0); InterlockedExchange(&v2lutSkip, 0); InterlockedExchange(&v2lutMove, 0); InterlockedExchange(&v2pre, v2p[p].pre); InterlockedExchange(&v2lod, v2lodOk && v2p[p].lod); InterlockedExchange(&v2far, v2p[p].far_); InterlockedExchange(&v2preN, 0); InterlockedExchange(&v2round, v2p[p].rnd); InterlockedExchange(&v2hidden, v2p[p].rnd); InterlockedExchange(&v2imgN, 0); InterlockedExchange(&v2dLod, v2p[p].dl); InterlockedExchange(&v2dView, v2p[p].dv); InterlockedExchange(&v2distN, 0); InterlockedExchange(&v2cull, v2p[p].cull); memset(v2cuN, 0, sizeof v2cuN); memset(v2cuO, 0, sizeof v2cuO); memset(v2cuM, 0, sizeof v2cuM); memset(v2cuS, 0, sizeof v2cuS); InterlockedExchange(&v2small, v2p[p].small_); v2gazeFroz = 0; InterlockedExchange(&v2clean, v2p[p].clean); InterlockedExchange(&v2cleanN, 0); InterlockedExchange(&v2vrsN, 0); InterlockedExchange(&v2vrsSkip, 0); InterlockedExchange(&v2camN, 0); InterlockedExchange(&v2camBad, 0); if (InterlockedExchange(&v2outer, v2s.out) != v2s.out) InterlockedOr(&g_preNew, 3); v2_prof(v2s.meas); if (g_dlss_mode != v2s.dlss) { g_dlss_mode = v2s.dlss; g_dlWait = 0; }
-    if (V2_P > 1) InterlockedExchange(&V.beep, p + 1); logf_("V2 phase %d: %s, DLSS %d, model outside %d, focus %d", p, v2p[p].name, v2s.dlss, v2s.out, v2s.in);
+    v2_viewreset(); V.phase = p; V.tEnter = t; memset(V.n, 0, sizeof V.n); V.miss0 = g_missAll; V.frames4 = V.drawn4 = 0; V.want = v2p[p].four; v2two = v2test && !v2p[p].four; V.eye = v2s.eye && (!v2test || v2p[p].eye); const int dm = v2test && v2p[p].dlss != DL_DLAA ? v2p[p].dlss : v2s.dlss; v2sNew = 0; if (g_preset != v2s.in) { g_preset = v2s.in; InterlockedOr(&g_preNew, 0x1C); } InterlockedExchange(&v2camFix, v2p[p].cam); InterlockedExchange(&v2vrs, v2p[p].vrs); g_uqScale = v2p[p].scale; InterlockedExchange(&v2lut, v2p[p].lut); InterlockedExchange(&v2lutN, 0); InterlockedExchange(&v2lutSkip, 0); InterlockedExchange(&v2lutMove, 0); InterlockedExchange(&v2pre, v2p[p].pre); InterlockedExchange(&v2lod, v2lodOk && v2p[p].lod); InterlockedExchange(&v2far, v2p[p].far_); InterlockedExchange(&v2preN, 0); InterlockedExchange(&v2rim, v2p[p].rnd); InterlockedExchange(&v2s3t, v2p[p].s3); InterlockedExchange(&v2imgN, 0); InterlockedExchange(&v2dLod, v2p[p].dl); InterlockedExchange(&v2dView, v2p[p].dv); InterlockedExchange(&v2distN, 0); InterlockedExchange(&v2cull, v2p[p].cull); memset(v2cuN, 0, sizeof v2cuN); memset(v2cuO, 0, sizeof v2cuO); memset(v2cuM, 0, sizeof v2cuM); memset(v2cuS, 0, sizeof v2cuS); InterlockedExchange(&v2small, v2p[p].small_); InterlockedExchange(&v2mir, v2p[p].mir ? v2p[p].mir : v2s.mir); v2gazeFroz = 0; InterlockedExchange(&v2clean, v2p[p].clean); InterlockedExchange(&v2cleanN, 0); InterlockedExchange(&v2vrsN, 0); InterlockedExchange(&v2vrsSkip, 0); InterlockedExchange(&v2camN, 0); InterlockedExchange(&v2camBad, 0); int ou = v2test && v2p[p].outer == 11 ? 11 : v2s.out; if (InterlockedExchange(&v2outer, ou) != ou) InterlockedOr(&g_preNew, 3); v2_prof(v2s.meas || v2test); if (g_dlss_mode != dm) { g_dlss_mode = dm; g_dlWait = 0; }
+    if (v2test) InterlockedExchange(&V.beep, 1); logf_("V2 phase %d: %s, DLSS %d, model outside %d, focus %d, mirrors %s", p, v2p[p].name, dm, (int)v2outer, v2s.in, v2mir == 2 ? "off" : v2mir == 4 ? "by gaze" : v2mir == 3 ? "reduced" : "full");
 }
 static void v2_plan(int pl, LONG64 t) { /* nach jeder Abgabe */
     if (!V.ok) return;
@@ -223,16 +228,15 @@ static void v2_plan(int pl, LONG64 t) { /* nach jeder Abgabe */
     if (!V.stereo++) V.t0 = t;
     v2_cullcheck(); if (V.last) v2_push(0, ms_(t - V.last)); V.last = t;
     if (V.stereo < 36 || t - V.t0 < 2 * g_freq) return;
-    V.eye = v2s.eye;
-    if (V.phase < 0) v2_enter(0, t);
+    if (V.phase < 0) { v2test = v2s.test; v2_enter(v2test ? 0 : V2_P - 1, t); }
     else if (!V.tEnter || v2sNew) v2_enter(V.phase, t);
-    else if ((V2_P > 1 || v2s.meas) && t - V.tEnter >= v2p[V.phase].sec * g_freq) /* sonst nur im Menue auswerten: kostet einige ms */ { v2_report(); v2_prof(0); if (V.phase + 1 < V2_P) v2_enter(V.phase + 1, t); else v2_enter(V.phase, t); }
+    else if ((v2test || v2s.meas) && t - V.tEnter >= v2p[V.phase].sec * g_freq) /* sonst nur im Menue auswerten: kostet einige ms */ { v2_report(); v2_prof(0); if (V.phase + 1 < V2_P) v2_enter(V.phase + 1, t); else { if (v2test) { v2test = 0; logf_("V2: test run finished"); InterlockedExchange(&v2endBeep, 1); } v2_enter(V.phase, t); } }
 }
-static void v2_logwork(void) { LONG b = InterlockedExchange(&V.beep, 0); if (!V.on) return; vmem_log(); v2_keys(); v2_nvml(); if (InterlockedExchange(&v2frozBeep, 0) && v2s.snd) { int i; for (i = 0; i < 3; i++) { Beep(330, 220); Sleep(60); } } while (b-- > 0) { Beep(880, 110); Sleep(90); } }
+static void v2_logwork(void) { LONG b = InterlockedExchange(&V.beep, 0); if (!V.on) return; vmem_log(); v2_keys(); v2_nvml(); if (InterlockedExchange(&v2frozBeep, 0) && v2s.snd) { int i; for (i = 0; i < 3; i++) { Beep(330, 220); Sleep(60); } } while (b-- > 0) { Beep(880, 110); Sleep(90); } if (InterlockedExchange(&v2endBeep, 0)) { WritePrivateProfileStringW(L"QuadViews", L"TestRun", L"0", v2ini); Beep(1320, 700); } }
 
 /* ---------- Einbau ---------- */
 static int v2_patch(uint8_t *base, int apply) { /* 1 = passt genau zu dieser Spielversion */
-    static void *const hk[32] = { [0] = (void *)v2_dtor, [4] = (void *)v2_begin, [11] = (void *)v2_count, [12] = (void *)v2_scene, [13] = (void *)v2_type, [16] = (void *)v2_fov, [18] = (void *)v2_aspect,
+    static void *const hk[32] = { [0] = (void *)v2_dtor, [4] = (void *)v2_begin, [11] = (void *)v2_count, [12] = (void *)v2_scene, [13] = (void *)v2_type, [16] = (void *)v2_fov, [17] = (void *)v2_rect, [18] = (void *)v2_aspect,
         [22] = (void *)v2_eyeoff, [24] = (void *)v2_width, [25] = (void *)v2_height, [28] = (void *)v2_viewport, [29] = (void *)v2_bind, [30] = (void *)v2_finish };
     IMAGE_NT_HEADERS64 *nt = (void *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew); void **vt = (void **)(base + V2_VT); int i; DWORD old;
     if (nt->OptionalHeader.SizeOfImage < 0x2C00000) return 0;
@@ -244,7 +248,7 @@ static int v2_patch(uint8_t *base, int apply) { /* 1 = passt genau zu dieser Spi
     V.base = base; memcpy(v2o, vt, sizeof v2o);
     if (!VirtualProtect(vt, 0xF8, PAGE_READWRITE, &old)) return 0;
     for (i = 0; i < 31; i++) if (hk[i]) vt[i] = hk[i];
-    VirtualProtect(vt, 0xF8, old, &old); logf_("V2: movement data correction %s", v2_camhook(base) ? "active" : "NOT applied"); logf_("V2: coarser shading outside %s", v2_drawhook(base) ? "available" : "NOT available"); logf_("V2: cloud shadow saving %s", v2_luthook(base) ? "available" : "NOT available"); v2lodOk = v2_lodhook(base); logf_("V2: object distances %s", v2_disthook(base) ? "available" : "NOT available"); logf_("V2: objects sorted per view %s", v2_cullhook(base) ? "available" : "NOT available"); logf_("V2: same detail in focus and outside %s", v2lodOk ? "available" : "NOT available"); return 1;
+    VirtualProtect(vt, 0xF8, old, &old); v2_viewhooks(base); v2_sizehooks(base); v2_dbhook(base); logf_("V2: movement data correction %s", v2_camhook(base) ? "active" : "NOT applied"); logf_("V2: coarser shading outside %s", v2_drawhook(base) ? "available" : "NOT available"); logf_("V2: cloud shadow saving %s", v2_luthook(base) ? "available" : "NOT available"); v2lodOk = v2_lodhook(base); logf_("V2: object distances %s", v2_disthook(base) ? "available" : "NOT available"); logf_("V2: objects sorted per view %s", v2_cullhook(base) ? "available" : "NOT available"); logf_("V2: same detail in focus and outside %s", v2lodOk ? "available" : "NOT available"); return 1;
 }
 static int v2_init(void) {
     int i; V.phase = -1; for (i = 0; i < 5; i++) if (!(V.s[i] = malloc(V2_N * sizeof(float)))) return 0;
@@ -252,7 +256,7 @@ static int v2_init(void) {
     return V.ok = v2_patch((uint8_t *)GetModuleHandleW(NULL), 1);
 }
 static void v2_scale(uint8_t *v, uint32_t n) { /* XrViewConfigurationView: 0x10 Breite, 0x18 Hoehe */
-    uint32_t i; for (i = 0; i < n; i++, v += 0x28) { uint32_t *w = (uint32_t *)(v + 0x10), *h = (uint32_t *)(v + 0x18); static int once; if (!once++) logf_("V2: %ux%u per eye, focus %d %% wide, %d %% high", *w, *h, V.fw, V.fh); *w = (*w * V.fw + 50) / 100; *h = (*h * V.fh + 50) / 100; }
+    uint32_t i; for (i = 0; i < n; i++, v += 0x28) { uint32_t *w = (uint32_t *)(v + 0x10), *h = (uint32_t *)(v + 0x18); static int once; if (!once++) logf_("V2: %ux%u per eye, focus %d %% wide, %d %% high", *w, *h, V.fw, V.fh); v2nat[0] = *w; v2nat[1] = *h; int sp = v2_split() && V.out; *w = (*w * (sp ? V.out : V.fw) + 50) / 100; *h = (*h * (sp ? V.out : V.fh) + 50) / 100; }
 }
 EXPORT XrResult xrEnumerateViewConfigurationViews(XrHandle inst, uint64_t sys, int32_t type, uint32_t cap, uint32_t *n, void *v) {
     XF((XrHandle, uint64_t, int32_t, uint32_t, uint32_t *, void *), xrEnumerateViewConfigurationViews); if (!p_xrEnumerateViewConfigurationViews) return -2;

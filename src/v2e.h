@@ -1,4 +1,5 @@
-/* Ausreisser vor DLSS entfernen (nur Umgebung, Ansichten 0 und 1).
+/* v2clean: 1 = Himmel zwischen Blaettern bleibt, 2 = Verhalten bis Stufe 29 (Testlauf).
+ * Ausreisser vor DLSS entfernen (nur Umgebung, Ansichten 0 und 1).
  * Grobe Einfaerbung kann einzelne ungueltige oder viel zu helle Punkte erzeugen, Modell F blaeht sie zu Blitzen auf.
  * Farbbild lesen, bereinigt in ein eigenes Bild schreiben, zurueckkopieren. Danach laeuft DLSS auf derselben Liste und setzt seinen Zustand selbst. */
 #include "v2cs.h"
@@ -56,7 +57,7 @@ static void v2_clean_tag(uint32_t e, const uint8_t *res, uint32_t w, uint32_t h)
 static void v2_clean(uint32_t e, void *cmd) {
     if (!v2clean || e > 1 || !V.four || !cmd || !v2in[e].res) return; uint32_t s = v2in[e].state; /* nur Lesezustaende, UAV oder Zeichenziel */
     if (!s || s & ~(0x4u | 0x8u | 0x40u | 0x80u | 0x800u)) { static LONG n; if (n++ < 3) logf_("V2: outlier filter skipped, state %x", s); v2in[e].res = NULL; return; }
-    AcquireSRWLockExclusive(&v2cl); if (v2_clean_run(v2_raw(cmd), v2in[e].res, s, e, V.phase & 15, 4.f)) InterlockedIncrement(&v2cleanN); ReleaseSRWLockExclusive(&v2cl); v2in[e].res = NULL;
+    AcquireSRWLockExclusive(&v2cl); if (v2_clean_run(v2_raw(cmd), v2in[e].res, s, e, V.phase & 15, v2clean == 2 ? -4.f : 4.f)) InterlockedIncrement(&v2cleanN); ReleaseSRWLockExclusive(&v2cl); v2in[e].res = NULL;
 }
 static void v2_clean_report(void) { const uint32_t *m = F3.map; int p = V.phase & 15; float x; if (F3.st <= 0 || !m) return; m += p * 4; memcpy(&x, m + 2, 4); logf_("V2: outlier filter used %ld times, invalid pixels %u, far too bright %u, brightest value %.1f", InterlockedExchange(&v2cleanN, 0), m[0], m[1], x); }
 

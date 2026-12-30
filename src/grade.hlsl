@@ -1,6 +1,6 @@
 /* Farbkorrektur. Gerechnet wird mit sRGB-Zahlenwerten, nur die Belichtung in echtem Licht.
  * mid: Exponent der Mitteltoene (Schwarz und Weiss bleiben), enc 1: Ziel ist eine sRGB-Ansicht. */
-cbuffer C : register(b0) { float2 size; float expo, mid, con, sat, shp, enc; };
+cbuffer C : register(b0) { float2 size; float expo, mid, con, sat, shp, enc, s3; };
 Texture2D<float4> T : register(t0);
 static const float3 Y = float3(.2126, .7152, .0722);
 float3 lin(float3 c) { return c <= .04045 ? c / 12.92 : pow(abs((c + .055) / 1.055), 2.4); }

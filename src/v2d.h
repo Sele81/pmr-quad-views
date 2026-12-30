@@ -16,7 +16,7 @@ static int v2_scene_view(void *s) { int i; for (i = 0; i < 64; i++) if (s && v2s
 static uint32_t v2_fmt(const uint8_t *t) { ID3D12Resource *r = native(t); uint64_t d[8] = { 0 }; if (!r) return 0; ((void *(*)(void *, void *))((void **)*(void **)r)[10])(r, d); return ((uint32_t *)d)[8]; }
 static void v2_pass(void *rc, uint8_t *d, const uint64_t *box) { /* aus fov_begin */
     uint32_t i; t_pass.nrt = *(uint32_t *)d; t_pass.w = (uint32_t)box[2]; t_pass.h = (uint32_t)box[3]; t_pass.rc = rc; t_pass.img = native(*(uint8_t **)(d + 0x100));
-    t_pass.full = V.four && t_pass.nrt > 0 && t_pass.nrt <= 4 && *(void **)(d + 0xC8) && !(uint32_t)box[0] && !(uint32_t)box[1] && (LONG)t_pass.w == g_inW && (LONG)t_pass.h == g_inH;
+    t_pass.full = V.four && t_pass.nrt > 0 && t_pass.nrt <= 4 && *(void **)(d + 0xC8) && !(uint32_t)box[0] && !(uint32_t)box[1] && (((LONG)t_pass.w == g_inW && (LONG)t_pass.h == g_inH) || (t_pass.w == v2_fsize(g_inW, 0) && t_pass.h == v2_fsize(g_inH, 1)));
     for (i = 0; i < 4; i++) t_pass.fmt[i] = t_pass.full && i < t_pass.nrt ? v2_fmt(*(uint8_t **)(d + 8 + 0x30 * i)) : 0;
 }
 static D3D12_SHADING_RATE v2_coarse(int r, int m) { /* Wunsch des Spiels, aber mindestens so grob wie eingestellt; Achsen getrennt */

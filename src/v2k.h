@@ -1,5 +1,5 @@
 /* Tiefenkorrektur: beide Fokusfelder treffen sich dort, wo man hinschaut.
- * Entfernung aus dem Tiefenbild des linken Umgebungsbilds, das DLSS ohnehin bekommt. Gelesen wird entlang der Blickrichtung OHNE Korrektur, damit nichts schwingt.
+ * Entfernung aus dem Tiefenbild des Umgebungsbilds auf der Blickseite, das DLSS ohnehin bekommt. Gelesen wird entlang der Blickrichtung OHNE Korrektur, damit nichts schwingt.
  * Gerechnet wird mit dem Kehrwert der Entfernung (1/m), weil der Winkel davon abhaengt. */
 #include "v2dcs.h"
 static struct { int st; ID3D12PipelineState *ps; ID3D12Resource *b, *rb; const uint32_t *map; uint32_t seq; } K7;
@@ -27,7 +27,7 @@ static int v2_depth_run(ID3D12GraphicsCommandList *c, ID3D12Resource *in, uint32
     v2_bar(c, in, rd, s); v2_bar(c, K7.b, U, D3D12_RESOURCE_STATE_COPY_SOURCE); ID3D12GraphicsCommandList_CopyBufferRegion(c, K7.rb, 0, K7.b, 0, 256); v2_bar(c, K7.b, D3D12_RESOURCE_STATE_COPY_SOURCE, U); return 1;
 }
 static void v2_depth(uint32_t e, void *cmd) { /* direkt vor DLSS des linken Umgebungsbilds, nach dem Ausreisserfilter */
-    if (e || !v2s.conv || !V.four || !cmd || !v2dt.res) return; uint32_t s = v2dt.state; void *r = v2dt.res; v2dt.res = NULL; if (v2aim[0] < 0) return;
+    if ((LONG)e != v2aimE || !v2s.conv || !V.four || !cmd || !v2dt.res) return; uint32_t s = v2dt.state; void *r = v2dt.res; v2dt.res = NULL; if (v2aim[0] < 0) return;
     if (!s || s & ~(0x4u | 0x8u | 0x20u | 0x40u | 0x80u | 0x800u | 0x10u)) { static LONG n; if (n++ < 3) logf_("V2: depth image skipped, state %x", s); return; }
     AcquireSRWLockExclusive(&v2cl); if (v2_depth_run(v2_raw(cmd), r, s)) InterlockedIncrement(&v2depN); ReleaseSRWLockExclusive(&v2cl);
 }

@@ -1,13 +1,13 @@
-PMR Quad Views - private test build
-===================================
+PMR Quad Views 1.1.0
+====================
 
 Quad views with eye tracking for Project Motor Racing in VR. The game itself
 draws four views: two for the surroundings at low resolution and two sharp
 ones where you look.
 
 This mod is built on top of the PMR VR Fix by MJFox (MIT License, see
-LICENSE_vrpatch.txt). The quad views, the colour correction and the launcher
-were added to it.
+LICENSE_vrpatch.txt) and also uses ideas and code from his version
+1.5. The quad views, the colour correction and the launcher were added to it.
 
 OFFLINE ONLY: the mod replaces a file of the game and changes the running game.
 Do not use it for online races.
@@ -30,6 +30,10 @@ Install
 
 Windows may warn about an unknown program because the launcher is not signed.
 
+Update from 1.0
+Close the game, extract the new files over the old ones and click "Install"
+again. Keep your quadviews.ini if you want to keep your settings.
+
 Uninstall
 Click "Uninstall". This restores the original file of the game. If you used the
 PMR VR Fix before, put your own copy back afterwards.
@@ -44,7 +48,8 @@ Adjust it to your PC
 The defaults are only a starting point, and the sharp area is deliberately
 small to save performance. If your graphics card has headroom, raise width and
 height step by step (restart the game after each change). If the frame rate is
-too low, change the mode from DLAA to Ultra Quality or a DLSS mode.
+too low, set the mirrors to "Reduced" first, then change the mode from DLAA to
+Ultra Quality or a DLSS mode.
 
 Good to know
 - Tested on one PC only so far: RTX 3080 Ti, Pimax Dream Air, Pimax OpenXR,
